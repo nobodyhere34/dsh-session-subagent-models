@@ -2,3 +2,4 @@ node_modules/
 lib/
 dev/out/
 dev/.preview-modules/
+*.tgz
