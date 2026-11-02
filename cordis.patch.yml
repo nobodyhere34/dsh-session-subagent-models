@@ -1,0 +1,5 @@
+patches:
+  - path: "cordis.yml"
+    data:
+      plugins:
+        - "./lib/index.js"
