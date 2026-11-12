@@ -82,6 +82,37 @@ interface WebServerServiceLike {
   }): () => void
 }
 
+/**
+ * Whether one delegation call bypasses the Session allowlist by naming no child route.
+ * The shipped executor validates only explicit selection, so an argument-free call keeps
+ * the parent route; a tool instance without `provider`/`model` parameters never expected
+ * the model to choose, and a non-delegation tool (no `prompt`) is out of scope.
+ * @param definition - the admitted tool definition for the calling scope.
+ * @param args - parsed model arguments for the pending call.
+ * @returns true when the call would inherit the parent route on an allowlisted Session.
+ */
+export function inheritsParentRoute(
+  definition: { readonly parameters?: unknown } | undefined,
+  args: unknown,
+): boolean {
+  const schema = definition?.parameters as { properties?: Record<string, unknown> } | undefined
+  const properties = schema?.properties
+  if (properties === undefined) return false
+  if (properties.prompt === undefined) return false
+  const selects = properties.provider !== undefined || properties.model !== undefined
+  if (!selects) return false
+  const call = args as { provider?: unknown; model?: unknown } | undefined
+  return call?.provider === undefined && call?.model === undefined
+}
+
+/** Text the model reads as the tool error for an inherited-route delegation. */
+function explicitSelectionRequired(provider: string, model: string, routes: number): string {
+  return `the child model was not selected: this Session restricts subagents to ${routes} authorized `
+    + `route(s) while omitting \`provider\`/\`model\` inherits the parent route ${provider}/${model}, `
+    + `which is not on the list. Call list_subagent_models to read the authorized routes, then call `
+    + `this tool again with an exact \`provider\` and \`model\` pair from that list.`
+}
+
 type AppContext = Context & {
   sessionProjections: {
     register(definition: unknown): Promise<ProjectionHandleLike>
@@ -96,11 +127,19 @@ export interface Config {
   storePath: string
   /** Whether the model-facing tool may set/clear overrides (list always works). */
   allowModelTool: boolean
+  /**
+   * Reject a delegation that names no child route while the Session carries a model-selection
+   * policy. The shipped executor leaves an argument-free call on inherited routing outside the
+   * policy, so the allowlist binds only routes the model picks explicitly; with this gate on, a
+   * Session that has a policy cannot silently spawn on the parent route.
+   */
+  enforceExplicitSelection: boolean
 }
 
 export const Config = z.object({
   storePath: z.string().default(''),
   allowModelTool: z.boolean().default(true),
+  enforceExplicitSelection: z.boolean().default(true),
 })
 
 const POLICY_KEY = 'subagentModelSelectionPolicy'
@@ -315,6 +354,36 @@ export function apply(ctx: AppContext, config: Config): void {
   ctx.effect(() => ctx.on('session/event', (session: LiveSession) => {
     if (overrides.has(session.id)) applyToSession(session)
   }), 'reapply override after late hydration')
+
+  /**
+   * Explicit-selection gate. The shipped executor enforces the Session allowlist only on
+   * routes the model names, and a delegation with no `provider`/`model` silently spawns on
+   * the parent route. On a Session whose (masked) policy is a non-empty allowlist that does
+   * not contain the parent route, inheriting is the one path that escapes the list, so the
+   * call is denied with instructions to read `list_subagent_models` and re-delegate with an
+   * exact route. A delegation instance whose admitted definition exposes no route fields
+   * (a `modelSelection: false` tool such as the shipped fork) never promised the model a
+   * choice and passes through. Other policy listeners run first (registered earlier in
+   * registration order): an inherited-route call that they already denied keeps their reason.
+   */
+  if (config.enforceExplicitSelection) ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
+    const decision = await next()
+    if (decision.kind !== 'allow') return decision
+    const agent = exec.agent
+    if (agent === undefined) return decision
+    const policy = effectiveOf(agent.session)
+    if (policy === null || policy.length === 0) return decision
+    const live = agent.session.requestHeader()?.config
+    const provider = live?.provider ?? agent.options.provider
+    const model = live?.model ?? agent.options.model
+    if (provider === undefined || model === undefined) return decision
+    if (policy.some(route => route.provider === provider && route.model === model)) return decision
+    const definition = exec.toolSet === undefined
+      ? ctx.tools.get(exec.name, agent)
+      : exec.toolSet.view(agent).get(exec.name)
+    if (!inheritsParentRoute(definition, exec.arguments)) return decision
+    return { kind: 'deny', reason: explicitSelectionRequired(provider, model, policy.length) }
+  }), 'delegations select a child route explicitly')
 
   ctx.tools.register(defineTool({
     name: 'session_subagent_models',
