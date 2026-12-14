@@ -92,12 +92,12 @@ if (SCENE === 'empty') override = []
 
 const sessionInfo = () => ({
   sessionId: SESSION,
-  snapshot: SNAPSHOT,
+  host: SNAPSHOT,
   override,
   effective: override === null ? SNAPSHOT : override,
   live: true,
   policyAvailable: SCENE !== 'unavailable',
-  consumers: SCENE === 'unwatched' ? [] : ['subagent', 'subagent_fork', 'list_subagent_models'],
+  delegation: SCENE !== 'unwatched',
 })
 
 const fetchStub = async (url, init) => {

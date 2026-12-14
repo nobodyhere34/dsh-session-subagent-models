@@ -1,6 +1,6 @@
 {
   "name": "@dsh-external/dsh-session-subagent-models",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Per-session editable subagent model allowlists for DeepSeek Harness — edit this session's allowed child routes before sending, without touching global settings",
   "private": true,
   "type": "module",
@@ -23,7 +23,8 @@
   },
   "scripts": {
     "build": "bash scripts/build.sh",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node tests/host.test.mjs && node tests/client.test.mjs"
   },
   "exports": {
     ".": {

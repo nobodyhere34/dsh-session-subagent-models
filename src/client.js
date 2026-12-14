@@ -535,7 +535,7 @@ body[data-ds-dark-theme] .ssm-panel {
             if (cancelled) return
             setInfo(fresh)
             setSelected(new Set((fresh.effective || []).map(keyOf)))
-            setBaseline(new Set((fresh.snapshot || []).map(keyOf)))
+            setBaseline(new Set((fresh.host || []).map(keyOf)))
           })
           .catch((error) => {
             if (cancelled) return
@@ -596,8 +596,8 @@ body[data-ds-dark-theme] .ssm-panel {
       const removed = [...baseline].filter((key) => !selected.has(key)).length
       const hasOverride = info !== null && info.override !== null && info.override !== undefined
       const policyAvailable = info === null ? true : info.policyAvailable !== false
-      const consumers = info !== null && Array.isArray(info.consumers) ? info.consumers : null
-      const unwatched = consumers !== null && consumers.length === 0
+      /* The Host setting now applies to every Session live; the panel's baseline is that list. */
+      const unwatched = info !== null && info.delegation === false
       const dirty = info === null
         ? false
         : hasOverride
@@ -680,7 +680,7 @@ body[data-ds-dark-theme] .ssm-panel {
         }
       }
 
-      /** Discard unsaved edits by returning the draft to the creation snapshot. */
+      /** Discard unsaved edits by returning the draft to the Host route list. */
       const resetToSnapshot = () => {
         setSelected(new Set(baseline))
         setStatus({ kind: 'ok', text: '已放弃未保存的修改' })
@@ -695,8 +695,8 @@ body[data-ds-dark-theme] .ssm-panel {
           setInfo(fresh)
           sessionCache.set(sessionId, fresh)
           setSelected(new Set((fresh.effective || []).map(keyOf)))
-          setBaseline(new Set((fresh.snapshot || []).map(keyOf)))
-          setStatus({ kind: 'ok', text: '已恢复为创建时的快照' })
+          setBaseline(new Set((fresh.host || []).map(keyOf)))
+          setStatus({ kind: 'ok', text: '已恢复为跟随全局设置' })
           store.patch({})
         } catch (error) {
           setStatus({ kind: 'error', text: `恢复失败：${error.message}` })
@@ -734,8 +734,8 @@ body[data-ds-dark-theme] .ssm-panel {
         ? { text: '读取中', tone: 'plain' }
         : hasOverride
           ? { text: '会话覆盖', tone: 'accent' }
-          : (info.snapshot || []).length > 0
-            ? { text: '创建时快照', tone: 'plain' }
+          : (info.host || []).length > 0
+            ? { text: '全局设置', tone: 'plain' }
             : { text: '仅继承父 Agent 模型', tone: 'plain' }
 
       let rowIndex = -1
@@ -756,7 +756,7 @@ body[data-ds-dark-theme] .ssm-panel {
               h('p', { className: 'ssm-title' }, '子智能体模型'),
               h('div', { className: 'ssm-badges' },
                 h('span', { className: 'ssm-badge', 'data-tone': source.tone }, source.text),
-                info !== null && (added > 0 || removed > 0)
+                info !== null && dirty && (added > 0 || removed > 0)
                   ? h('span', { className: 'ssm-badge', 'data-tone': 'delta' },
                       [added > 0 ? `+${added}` : null, removed > 0 ? `−${removed}` : null].filter(Boolean).join(' '),
                       ' 未保存')
@@ -767,13 +767,13 @@ body[data-ds-dark-theme] .ssm-panel {
                 policyAvailable ? null : h('span', {
                   className: 'ssm-badge',
                   'data-tone': 'warn',
-                  title: '负责写入会话策略的插件未运行，保存不会生效',
-                }, '策略写入未启用'),
+                  title: '宿主未装载 subagent-model-selection 设置，会话路由列表不会生效',
+                }, '模型选择未启用'),
                 unwatched ? h('span', {
                   className: 'ssm-badge',
                   'data-tone': 'warn',
-                  title: '当前没有子智能体工具读取本会话策略，改动要等相应工具启用后才影响行为',
-                }, '暂无读取方') : null,
+                  title: '当前部署没有装载子智能体能力，改动要等 delegation 启用后才影响行为',
+                }, '暂无子智能体工具') : null,
               ),
             ),
           ),
@@ -861,7 +861,7 @@ body[data-ds-dark-theme] .ssm-panel {
                         const position = rowIndex
                         const isOn = selected.has(entry.key)
                         const tag = baseline.has(entry.key)
-                          ? '快照'
+                          ? '全局'
                           : unknown
                             ? entry.provider
                             : (entry.name && entry.name !== entry.model ? entry.name : null)
@@ -883,7 +883,7 @@ body[data-ds-dark-theme] .ssm-panel {
                           h('span', { className: 'ssm-model' }, entry.model),
                           tag === null ? null : h('span', {
                             className: 'ssm-tag',
-                            'data-kind': tag === '快照' ? 'mark' : 'prose',
+                            'data-kind': tag === '全局' ? 'mark' : 'prose',
                           }, tag),
                         )
                       }),
@@ -893,7 +893,7 @@ body[data-ds-dark-theme] .ssm-panel {
         ),
 
         policyAvailable ? null : h('p', { className: 'ssm-status', 'data-kind': 'error' },
-          '子智能体模型选择未启用：负责写入会话策略的插件不在运行，此时保存不会生效'),
+          '子智能体模型选择未启用：宿主未装载 subagent-model-selection 设置，此时保存不会生效'),
 
         status.kind === 'error' || status.kind === 'ok'
           ? h('p', { className: 'ssm-status', 'data-kind': status.kind }, status.text)
@@ -908,7 +908,7 @@ body[data-ds-dark-theme] .ssm-panel {
                 className: 'ssm-btn ssm-danger',
                 disabled: busy,
                 onClick: () => { if (hasOverride) revert(); else resetToSnapshot() },
-              }, hasOverride ? '恢复快照' : '放弃修改')
+              }, hasOverride ? '跟随全局' : '放弃修改')
             : null,
           h('button', {
             type: 'button',

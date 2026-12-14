@@ -74,7 +74,7 @@ const CATALOG = {
 let override = null
 let failCatalog = false
 let policyAvailable = true
-let consumers = ['subagent', 'subagent_fork', 'list_subagent_models']
+let delegation = true
 const calls = []
 
 const fetchStub = async (url, init) => {
@@ -90,12 +90,12 @@ const fetchStub = async (url, init) => {
     if (method === 'DELETE') override = null
     return reply({
       sessionId: SESSION,
-      snapshot: SNAPSHOT,
+      host: SNAPSHOT,
       override,
       effective: override === null ? SNAPSHOT : override,
       live: true,
       policyAvailable,
-      consumers,
+      delegation,
     })
   }
   return reply({ error: 'not found' }, 404)
@@ -107,7 +107,8 @@ globalThis.fetch = fetchStub
 
 const React = (await import('react')).default
 const { createRoot } = await import('react-dom/client')
-const { act } = await import('react-dom/test-utils')
+/* React 19 exports act from the react package; react-dom/test-utils only warns. */
+const { act } = React
 
 const loaded = []
 window.__ModuleLoader__ = { load: (definition) => loaded.push(definition) }
@@ -193,9 +194,9 @@ await click($('.ssm-pill'))
 
 check('panel opens as a dialog', $('.ssm-panel') !== null && $('.ssm-panel').getAttribute('role') === 'dialog')
 check('header names the surface', textOf('.ssm-title') === '子智能体模型', textOf('.ssm-title'))
-check('badge reports the snapshot source', textOf('.ssm-badge') === '创建时快照', textOf('.ssm-badge'))
+check('badge reports the host-setting source', textOf('.ssm-badge') === '全局设置', textOf('.ssm-badge'))
 check('active pills mirror the effective routes', $$('.ssm-chip').length === 2, String($$('.ssm-chip').length))
-check('snapshot routes are tagged', $$('.ssm-tag[data-kind="mark"]').length === 2, String($$('.ssm-tag').length))
+check('host routes are tagged', $$('.ssm-tag[data-kind="mark"]').length === 2, String($$('.ssm-tag').length))
 check('save is disabled while clean', $('.ssm-primary').disabled === true)
 check('revert is hidden without an override', $('.ssm-danger') === null)
 check('footer states the session scope', textOf('.ssm-note').includes('仅本会话'), textOf('.ssm-note'))
@@ -245,6 +246,7 @@ check('success is reported in place', textOf('.ssm-status') !== null && textOf('
 check('revert appears once an override exists', $('.ssm-danger') !== null)
 check('chip marks the override', $('.ssm-pill').getAttribute('data-override') === 'true')
 check('save is disabled again after a successful write', $('.ssm-primary').disabled === true)
+check('a saved list shows no unsaved delta', $$('.ssm-badge').every((node) => !node.textContent.includes('未保存')))
 
 /* ------------------------------------------------------------------ search */
 
@@ -334,15 +336,15 @@ check('discarding issues no request', calls.filter(call => call.method === 'PUT'
 policyAvailable = false
 await click($('.ssm-x'))
 await click($('.ssm-pill'))
-check('a missing policy writer is announced', $$('.ssm-badge').some((node) => node.textContent === '策略写入未启用'))
-check('a missing policy writer blocks saving', $('.ssm-primary').disabled === true)
-check('a missing policy writer explains itself', textOf('.ssm-status') !== null && textOf('.ssm-status').includes('不会生效'), textOf('.ssm-status'))
+check('a missing Host setting is announced', $$('.ssm-badge').some((node) => node.textContent === '模型选择未启用'))
+check('a missing Host setting blocks saving', $('.ssm-primary').disabled === true)
+check('a missing Host setting explains itself', textOf('.ssm-status') !== null && textOf('.ssm-status').includes('不会生效'), textOf('.ssm-status'))
 
 policyAvailable = true
-consumers = []
+delegation = false
 await click($('.ssm-x'))
 await click($('.ssm-pill'))
-check('an unwatched policy is announced', $$('.ssm-badge').some((node) => node.textContent === '暂无读取方'))
+check('a deployment without delegation is announced', $$('.ssm-badge').some((node) => node.textContent === '暂无子智能体工具'))
 check('an unwatched policy still allows saving a draft', (await (async () => {
   await click(rowFor('GLM-5.2'))
   const enabled = $('.ssm-primary').disabled === false
@@ -350,7 +352,7 @@ check('an unwatched policy still allows saving a draft', (await (async () => {
   return enabled
 })()))
 
-consumers = ['subagent', 'subagent_fork', 'list_subagent_models']
+delegation = true
 await click($('.ssm-x'))
 await click($('.ssm-pill'))
 
