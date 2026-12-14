@@ -55,8 +55,9 @@ node -e '
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.symlinkSync(target, dest, "dir");
   };
-  link("react", pick("react@18"));
-  link("react-dom", pick("react-dom@18"));
+  // Version-agnostic: the checkout store holds whichever React the repo ships.
+  link("react", pick("react@"));
+  link("react-dom", pick("react-dom@"));
 ' "$CHECKOUT" "$DEV/.preview-modules"
 
 ln -sfn "$DEV/.preview-modules" "$OUT/node_modules"

@@ -46,13 +46,9 @@ DSH 的 `subagent-model-selection-settings` 是**宿主机级**设置：`subagen
 
 ## 截图
 
-| 浅色 · 17px 字号 | 深色 · 会话覆盖态 |
-| --- | --- |
-| ![浅色](docs/shots/light-large-font.png) | ![深色](docs/shots/dark-snapshot.png) |
+会话覆盖态：宿主列表中的路由带 `全局` 标记，第二条是本会话额外允许的路由。
 
-| 宿主设置未装载 | 无子智能体工具 |
-| --- | --- |
-| ![unavailable](docs/shots/unavailable.png) | ![unwatched](docs/shots/unwatched.png) |
+![会话覆盖](docs/shots/session-override.png)
 
 ## 它怎么做到（实现要点）
 
