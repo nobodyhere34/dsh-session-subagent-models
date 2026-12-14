@@ -75,6 +75,7 @@ let override = null
 let failCatalog = false
 let policyAvailable = true
 let delegation = true
+let seam = 'live-setting'
 const calls = []
 
 const fetchStub = async (url, init) => {
@@ -96,6 +97,7 @@ const fetchStub = async (url, init) => {
       live: true,
       policyAvailable,
       delegation,
+      seam,
     })
   }
   return reply({ error: 'not found' }, 404)
@@ -353,6 +355,26 @@ check('an unwatched policy still allows saving a draft', (await (async () => {
 })()))
 
 delegation = true
+await click($('.ssm-x'))
+await click($('.ssm-pill'))
+
+/* ------------------------------------------- Host-generation seam labelling */
+
+seam = 'session-projection'
+await click($('.ssm-x'))
+await click($('.ssm-pill'))
+check('a projection Host labels the baseline as a snapshot', textOf('.ssm-badge') === '创建时快照', textOf('.ssm-badge'))
+check('a projection Host tags routes as snapshots', $$('.ssm-tag').some((node) => node.textContent === '快照'))
+
+seam = 'unsupported'
+policyAvailable = false
+await click($('.ssm-x'))
+await click($('.ssm-pill'))
+check('an unsupported Host is named', $$('.ssm-badge').some((node) => node.textContent === '宿主版本不支持'))
+check('an unsupported Host explains itself', textOf('.ssm-status') !== null && textOf('.ssm-status').includes('没有子智能体路由授权接缝'), textOf('.ssm-status'))
+
+seam = 'live-setting'
+policyAvailable = true
 await click($('.ssm-x'))
 await click($('.ssm-pill'))
 

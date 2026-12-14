@@ -1,6 +1,9 @@
 {
   "name": "@dsh-external/dsh-session-subagent-models",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "engines": {
+    "dsh": ">=0.2.0 <0.3.0"
+  },
   "description": "Per-session editable subagent model allowlists for DeepSeek Harness — edit this session's allowed child routes before sending, without touching global settings",
   "private": true,
   "type": "module",

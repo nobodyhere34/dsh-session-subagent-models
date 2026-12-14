@@ -98,6 +98,8 @@ const sessionInfo = () => ({
   live: true,
   policyAvailable: SCENE !== 'unavailable',
   delegation: SCENE !== 'unwatched',
+  // `snapshot` stands for an earlier 0.2.x Host that folded a creation snapshot.
+  seam: SCENE === 'snapshot' ? 'session-projection' : SCENE === 'unavailable' ? 'unsupported' : 'live-setting',
 })
 
 const fetchStub = async (url, init) => {

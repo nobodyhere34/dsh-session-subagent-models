@@ -596,6 +596,9 @@ body[data-ds-dark-theme] .ssm-panel {
       const removed = [...baseline].filter((key) => !selected.has(key)).length
       const hasOverride = info !== null && info.override !== null && info.override !== undefined
       const policyAvailable = info === null ? true : info.policyAvailable !== false
+      /* Which Host seam the server drives (`session-projection` on earlier 0.2.x). */
+      const seam = info !== null && typeof info.seam === 'string' ? info.seam : 'live-setting'
+      const hostTag = seam === 'session-projection' ? '快照' : '全局'
       /* The Host setting now applies to every Session live; the panel's baseline is that list. */
       const unwatched = info !== null && info.delegation === false
       const dirty = info === null
@@ -735,7 +738,9 @@ body[data-ds-dark-theme] .ssm-panel {
         : hasOverride
           ? { text: '会话覆盖', tone: 'accent' }
           : (info.host || []).length > 0
-            ? { text: '全局设置', tone: 'plain' }
+            ? seam === 'session-projection'
+              ? { text: '创建时快照', tone: 'plain' }
+              : { text: '全局设置', tone: 'plain' }
             : { text: '仅继承父 Agent 模型', tone: 'plain' }
 
       let rowIndex = -1
@@ -767,8 +772,10 @@ body[data-ds-dark-theme] .ssm-panel {
                 policyAvailable ? null : h('span', {
                   className: 'ssm-badge',
                   'data-tone': 'warn',
-                  title: '宿主未装载 subagent-model-selection 设置，会话路由列表不会生效',
-                }, '模型选择未启用'),
+                  title: seam === 'unsupported'
+                    ? '当前 DSH 版本没有子智能体路由授权接缝，会话路由列表不会生效'
+                    : '宿主的子智能体模型选择机制未就绪，会话路由列表不会生效',
+                }, seam === 'unsupported' ? '宿主版本不支持' : '模型选择未启用'),
                 unwatched ? h('span', {
                   className: 'ssm-badge',
                   'data-tone': 'warn',
@@ -861,7 +868,7 @@ body[data-ds-dark-theme] .ssm-panel {
                         const position = rowIndex
                         const isOn = selected.has(entry.key)
                         const tag = baseline.has(entry.key)
-                          ? '全局'
+                          ? hostTag
                           : unknown
                             ? entry.provider
                             : (entry.name && entry.name !== entry.model ? entry.name : null)
@@ -883,7 +890,7 @@ body[data-ds-dark-theme] .ssm-panel {
                           h('span', { className: 'ssm-model' }, entry.model),
                           tag === null ? null : h('span', {
                             className: 'ssm-tag',
-                            'data-kind': tag === '全局' ? 'mark' : 'prose',
+                            'data-kind': tag === '全局' || tag === '快照' ? 'mark' : 'prose',
                           }, tag),
                         )
                       }),
@@ -893,7 +900,9 @@ body[data-ds-dark-theme] .ssm-panel {
         ),
 
         policyAvailable ? null : h('p', { className: 'ssm-status', 'data-kind': 'error' },
-          '子智能体模型选择未启用：宿主未装载 subagent-model-selection 设置，此时保存不会生效'),
+          seam === 'unsupported'
+            ? '子智能体模型选择未启用：当前 DSH 版本没有子智能体路由授权接缝，此时保存不会生效'
+            : '子智能体模型选择未启用：宿主的模型选择机制未就绪，此时保存不会生效'),
 
         status.kind === 'error' || status.kind === 'ok'
           ? h('p', { className: 'ssm-status', 'data-kind': status.kind }, status.text)

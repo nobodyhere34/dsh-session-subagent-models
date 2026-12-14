@@ -50,19 +50,34 @@ DSH 的 `subagent-model-selection-settings` 是**宿主机级**设置：`subagen
 
 ![会话覆盖](docs/shots/session-override.png)
 
+## 版本适配
+
+宿主在 0.2.3 前后换过子智能体路由的授权机制，插件在 `src/seam.ts` 里按运行时探测到的
+服务选择接缝：
+
+| 宿主 | 接缝 | 覆盖怎么生效 | 面板基线 |
+| --- | --- | --- | --- |
+| 0.2.3 及以后 | `subagentModelSelection` 实时读 | 包装服务实例，按 `agents.currentInitiator()` 的会话返回列表 | 当前 Host 设置（`全局`） |
+| 0.2.0–0.2.2 | `subagentModelSelectionPolicy` 投影单元 | 注册同名投影，用会话列表遮蔽活单元 | 创建会话时的快照（`快照`） |
+| 其它 | 无 | 面板与模型工具报「宿主版本不支持」，写入返回 409 | 无 |
+
+- 选择顺序：先看 `ctx.get('subagentModelSelection')`，没有再退到 `ctx.get('sessionProjections')`；
+  两者都没有就报告不支持，而不是静默接受写入。
+- 后期挂载的实时读服务会被 `ctx.inject` 追上（加载顺序不影响结果）；旧接缝在服务缺席时
+  才启用。
+- `engines.dsh` 声明 `>=0.2.0 <0.3.0`，只作为安装期门禁；实际能力以运行时探测为准。
+
 ## 它怎么做到（实现要点）
 
-1. **读路径**：`ctx.inject(['subagentModelSelection'], scope => ...)` 拿到宿主设置服务，
-   包装实例的 `allowedRoutes()` / `defaultRoute()`。
-2. **会话身份**：包装函数用 `agents.currentInitiator()` 取当前工具调用所属的 Agent，
+1. **会话身份**：实时接缝用 `agents.currentInitiator()` 取当前工具调用所属的 Agent，
    会话 id 即覆盖的键。宿主消费者在工具调用内同步读取策略，因此能拿到正确的会话；
    面板等 Agent 作用域之外调用时读到的仍是宿主设置。
-3. **默认路由**：会话有列表时，`defaultRoute()` 只在宿主默认路由也属于该列表时返回它，
+2. **默认路由**：会话有列表时，`defaultRoute()` 只在宿主默认路由也属于该列表时返回它，
    否则返回 undefined（子智能体改为继承父模型）。
-4. **显式选择闸门**：宿主编排器只校验显式传入的 `provider`/`model`，不带路由的委派会
+3. **显式选择闸门**：宿主编排器只校验显式传入的 `provider`/`model`，不带路由的委派会
    继承父模型。会话列表不含父路由时，`tools/pre-execute` 拒绝这种调用并提示先读
    `list_subagent_models`。配置 `enforceExplicitSelection: false` 可关闭。
-5. **HTTP 信任**：路由使用宿主 Web 鉴权（`auth: 'required'`），不再按来源套接字判断
+4. **HTTP 信任**：路由使用宿主 Web 鉴权（`auth: 'required'`），不按来源套接字判断
    loopback，因此反向代理、`--public-url` 入口和远程访问的已认证客户端都可用；
    写操作额外要求同源（`Host` 与 `Origin` 一致，或同源 `Sec-Fetch-Site`）。
 
@@ -70,12 +85,13 @@ DSH 的 `subagent-model-selection-settings` 是**宿主机级**设置：`subagen
 
 这一节记录当前实现的风险，供使用者判断是否采用。
 
-### 1. 包装宿主服务实例，不是能力接缝
+### 1. 包装宿主内部，不是能力接缝
 
 宿主的 `subagentModelSelection` 没有「按会话解析」的接口：消费者在工具调用里直接读
-一个进程级实例。本插件因此替换该实例的 `allowedRoutes` / `defaultRoute` 方法
-（`src/index.ts`），并在插件卸载时还原。上游改动这两个方法的签名、语义或调用位置时，
-插件会**静默失效**而不是报错。
+一个进程级实例。实时接缝因此替换该实例的 `allowedRoutes` / `defaultRoute` 方法
+（`src/seam.ts`），并在插件卸载时还原。旧接缝更进一步，直接读写投影注册表里的私有
+`registrations` / `cells`。上游改动这些私有结构或方法语义时，插件会**静默失效**而不是
+报错。
 
 ### 2. 覆盖值不在会话日志里
 

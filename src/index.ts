@@ -21,37 +21,20 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import z from 'schemastery'
+import { createSeam, type LiveSession, type Route, type RouteSeam } from './seam.js'
 
-/** One authorized child LLM route. */
-interface Route {
-  readonly provider: string
-  readonly model: string
-}
-
-/** Live Session surface this plugin reads. */
-interface LiveSession {
-  readonly id: string
-}
-
-/** Sessions service, used only to report whether a Session is loaded. */
+/** Sessions service, used to report whether a Session is loaded and to read its log. */
 interface SessionsServiceLike {
   get(id: string): LiveSession | undefined
 }
 
-/** Agent surface read to identify the Session whose tool call is running. */
+/** Agent surface carrying the Session whose tool call is running. */
 interface AgentLike {
   readonly session: LiveSession
 }
 
-/** Agent service surface: the initiator carries the calling Session. */
 interface AgentsServiceLike {
   currentInitiator(): AgentLike | undefined
-}
-
-/** Route authorization surface owned by the Host model-selection setting. */
-interface SubagentModelSelectionLike {
-  allowedRoutes(): readonly Route[] | undefined
-  defaultRoute(): Route | undefined
 }
 
 interface LlmProviderLike {
@@ -211,23 +194,15 @@ export function apply(ctx: Context, config: Config): void {
     return agents?.currentInitiator()?.session.id
   }
 
-  /** Whether the Host setting that authorizes child routes is mounted. */
-  const selectionService = (): SubagentModelSelectionLike | undefined =>
-    ctx.get('subagentModelSelection') as SubagentModelSelectionLike | undefined
-
-  /** Host routes; undefined when the setting is disabled or has no valid route list. */
-  const hostRoutes = (): Route[] | undefined => {
-    const selection = selectionService()
-    if (selection === undefined) return undefined
-    try {
-      const routes = selection.allowedRoutes()
-      return routes === undefined ? undefined : routes.map(route => ({ provider: route.provider, model: route.model }))
-    } catch {
-      return undefined
-    }
+  /**
+   * The route-authorization seam this Host exposes. `undefined` means no known
+   * version seam exists, so overrides cannot take effect; the panel and the tool
+   * report that instead of silently accepting writes.
+   */
+  const seam: RouteSeam | undefined = createSeam(ctx, overrides, { sessions, callerSessionId: callingSessionId })
+  if (seam === undefined) {
+    ctx.logger?.warn('session-subagent-models: this DSH version exposes neither a live subagentModelSelection read nor a session-projection seam; Session route lists cannot take effect')
   }
-
-  const effectiveOf = (sessionId: string): Route[] | undefined => overrides.get(sessionId) ?? hostRoutes()
 
   const setOverride = (sessionId: string, routes: Route[]): void => {
     overrides.set(sessionId, routes)
@@ -237,56 +212,25 @@ export function apply(ctx: Context, config: Config): void {
       overrides.delete(oldest.value)
     }
     saveStore()
+    seam?.sync(sessionId)
   }
 
   const clearOverride = (sessionId: string): void => {
     overrides.delete(sessionId)
     saveStore()
+    seam?.drop(sessionId)
   }
 
-  /** Payload describing one Session: stored override, Host routes, and effective routes. */
+  /** Payload describing one Session: stored override, Host routes, effective routes, and seam. */
   const sessionInfo = (sessionId: string): Record<string, unknown> => ({
     sessionId,
     override: overrides.get(sessionId) ?? null,
-    host: hostRoutes() ?? null,
-    effective: effectiveOf(sessionId) ?? null,
+    host: seam?.hostRoutes(sessionId) ?? null,
+    effective: seam?.effectiveRoutes(sessionId) ?? overrides.get(sessionId) ?? null,
     live: sessions?.get(sessionId) !== undefined,
-    policyAvailable: selectionService() !== undefined,
+    seam: seam?.kind ?? 'unsupported',
+    policyAvailable: seam?.available() === true,
     delegation: ctx.get('subagents') !== undefined,
-  })
-
-  /*
-   * Wrap the Host setting's live reads. The wrap is what makes an override per-Session:
-   * the shipped consumers read the policy synchronously inside a tool call, so the
-   * initiator identifies the Session that must observe its own list. Calls outside an
-   * Agent turn (the panel, tooling, diagnostics) keep reading the Host setting.
-   */
-  void ctx.inject(['subagentModelSelection'], (selectionCtx) => {
-    const selection = selectionCtx.get('subagentModelSelection') as SubagentModelSelectionLike
-    const originalAllowedRoutes = selection.allowedRoutes
-    const originalDefaultRoute = selection.defaultRoute
-    const overrideOfCaller = (): Route[] | undefined => {
-      const sessionId = callingSessionId()
-      return sessionId === undefined ? undefined : overrides.get(sessionId)
-    }
-    selection.allowedRoutes = function allowedRoutes(this: SubagentModelSelectionLike): readonly Route[] | undefined {
-      const override = overrideOfCaller()
-      if (override === undefined) return originalAllowedRoutes.call(selection)
-      return override.map(route => ({ provider: route.provider, model: route.model }))
-    }
-    selection.defaultRoute = function defaultRoute(this: SubagentModelSelectionLike): Route | undefined {
-      const override = overrideOfCaller()
-      if (override === undefined) return originalDefaultRoute.call(selection)
-      const hostDefault = originalDefaultRoute.call(selection)
-      if (hostDefault === undefined) return undefined
-      return override.some(route => routeKey(route) === routeKey(hostDefault))
-        ? { provider: hostDefault.provider, model: hostDefault.model }
-        : undefined
-    }
-    selectionCtx.effect(() => () => {
-      selection.allowedRoutes = originalAllowedRoutes
-      selection.defaultRoute = originalDefaultRoute
-    }, 'restore the Host model-selection reads')
   })
 
   /**
@@ -348,8 +292,8 @@ export function apply(ctx: Context, config: Config): void {
       const sessionId = session.id
       if (args.action === 'set') {
         if (!config.allowModelTool) throw new Error('model-facing edits are disabled (allowModelTool=false); use the composer chip UI')
-        if (selectionService() === undefined) {
-          throw new Error('the Host subagent model-selection setting is not mounted, so a Session route list cannot take effect')
+        if (seam === undefined) {
+          throw new Error('this DSH version exposes no subagent route-authorization seam, so a Session route list cannot take effect')
         }
         const routes = assertRoutes(args.routes)
         setOverride(sessionId, routes)
@@ -358,16 +302,17 @@ export function apply(ctx: Context, config: Config): void {
       if (args.action === 'clear') {
         if (!config.allowModelTool) throw new Error('model-facing edits are disabled (allowModelTool=false); use the composer chip UI')
         clearOverride(sessionId)
-        return `Session route list cleared; this Session follows the Host setting again (${formatRoutes(hostRoutes() ?? null)}).`
+        return `Session route list cleared; this Session follows the Host routes again (${formatRoutes(seam?.hostRoutes(sessionId) ?? null)}).`
       }
       const override = overrides.get(sessionId)
-      const host = hostRoutes()
+      const host = seam?.hostRoutes(sessionId)
       const lines = [
         `session: ${sessionId}`,
         `source: ${override !== undefined ? 'Session route list (live)' : host !== undefined ? 'Host setting' : 'no Host policy — explicit selection is limited to the parent route'}`,
         `effective: ${formatRoutes(override ?? host ?? null)}`,
         `host routes: ${formatRoutes(host ?? null)}`,
-        `host setting mounted: ${selectionService() !== undefined ? 'yes' : 'no'}`,
+        `seam: ${seam?.kind ?? 'unsupported'}`,
+        `seam ready: ${seam?.available() === true ? 'yes' : 'no'}`,
         `delegation mounted: ${ctx.get('subagents') !== undefined ? 'yes' : 'no'}`,
       ]
       if (llm !== undefined) {
@@ -430,9 +375,9 @@ export function apply(ctx: Context, config: Config): void {
         return
       }
       if (method === 'PUT') {
-        if (selectionService() === undefined) {
+        if (seam === undefined) {
           sendJson(res, 409, {
-            error: '子智能体模型选择未启用：宿主的 subagent-model-selection 设置未装载，此时覆盖不会生效',
+            error: '子智能体模型选择未启用：当前 DSH 版本没有子智能体路由授权接缝，覆盖不会生效',
             policyAvailable: false,
           })
           return
